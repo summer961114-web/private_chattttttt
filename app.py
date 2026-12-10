@@ -741,10 +741,7 @@ with gr.Blocks(theme=gr.themes.Soft(primary_hue="indigo"), css=css_style, title=
         outputs=all_outputs,
     )
 
-demo.launch()
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 7860))
-    demo.launch(server_name="0.0.0.0", server_port=port)
+
 import os
 port = int(os.environ.get("PORT", 7860))
 demo.launch(
