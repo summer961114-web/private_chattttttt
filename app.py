@@ -8,8 +8,8 @@ Original file is located at
 """
 
 import os
-import gradio as gr
-!pip install -q gradio
+
+
 
 import calendar
 import contextlib
@@ -20,7 +20,7 @@ import json
 import os
 import uuid
 from zoneinfo import ZoneInfo
-import gradio as gr
+
 
 DATA_FILE = "records_data.json"
 
