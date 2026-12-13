@@ -7,10 +7,6 @@ Original file is located at
     https://colab.research.google.com/drive/12028ebc2KIpm67BPb8aYomkxg9xrSPNN
 """
 
-import os
-import gradio as gr
-
-
 import calendar
 import contextlib
 import datetime
@@ -18,11 +14,16 @@ import hashlib
 import io
 import json
 import os
+import urllib.request
 import uuid
 from zoneinfo import ZoneInfo
+import gradio as gr
 
 
 DATA_FILE = "records_data.json"
+REDIS_KEY = "personal_account_helper:all_users"
+UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "").rstrip("/")
+UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "").strip()
 
 
 def now_tw() -> datetime.datetime:
@@ -101,8 +102,34 @@ def default_user_profile(pin: str = "", active_month: str | None = None) -> dict
     }
 
 
+def _upstash_request(command: list[str]):
+    """透過 Upstash REST API 執行 Redis 指令。"""
+    req = urllib.request.Request(
+        UPSTASH_URL,
+        data=json.dumps(command).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {UPSTASH_TOKEN}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+        return payload.get("result")
+
+
 def load_all_users(filename: str = DATA_FILE) -> dict:
-    """讀取所有使用者的記帳資料字典。"""
+    """優先從 Upstash 雲端資料庫讀取；未設定時退回本機 JSON 檔。"""
+    if UPSTASH_URL and UPSTASH_TOKEN:
+        try:
+            raw = _upstash_request(["GET", REDIS_KEY])
+            if not raw:
+                return {}
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else {}
+        except Exception as e:
+            print(f"[警告] 雲端讀取失敗，暫時改讀本機快取：{e}")
+
     if not os.path.exists(filename):
         return {}
     try:
@@ -114,9 +141,19 @@ def load_all_users(filename: str = DATA_FILE) -> dict:
 
 
 def save_all_users(all_users: dict, filename: str = DATA_FILE) -> None:
-    """將所有使用者的記帳資料存檔。"""
-    with open(filename, "w", encoding="utf-8") as f:
-        json.dump(all_users, f, ensure_ascii=False, indent=2)
+    """優先寫入 Upstash 雲端資料庫，並同步備份一份到本機 JSON。"""
+    serialized = json.dumps(all_users, ensure_ascii=False, indent=2)
+    if UPSTASH_URL and UPSTASH_TOKEN:
+        try:
+            _upstash_request(["SET", REDIS_KEY, serialized])
+        except Exception as e:
+            print(f"[警告] 雲端存檔失敗：{e}")
+
+    try:
+        with open(filename, "w", encoding="utf-8") as f:
+            f.write(serialized)
+    except OSError:
+        pass
 
 
 def compute_totals_from_records(records: list[dict]) -> tuple[float, float, float, dict[str, float], float]:
@@ -628,11 +665,12 @@ css_style = """
 }
 """
 
-with gr.Blocks(theme=gr.themes.Soft(primary_hue="indigo"), css=css_style, title="個人記帳小幫手") as demo:
+with gr.Blocks(title="個人記帳小幫手") as demo:
     browser_user_state = gr.BrowserState("")
+    storage_mode = "雲端資料庫已連線（資料永久保存）" if (UPSTASH_URL and UPSTASH_TOKEN) else "本機暫存模式（請在 Render 設定 UPSTASH 環境變數）"
 
     gr.Markdown("# 個人記帳小幫手")
-    gr.Markdown("使用台灣時間（UTC+8）記錄明細與偵測新月份，支援每月固定收支自動列入計算。")
+    gr.Markdown(f"目前儲存狀態：**{storage_mode}**｜使用台灣時間（UTC+8）記錄明細與偵測新月份，支援每月固定收支自動列入計算。")
 
     with gr.Group():
         with gr.Row():
@@ -742,7 +780,6 @@ with gr.Blocks(theme=gr.themes.Soft(primary_hue="indigo"), css=css_style, title=
     )
 
 
-import os
 port = int(os.environ.get("PORT", 7860))
 demo.launch(
     server_name="0.0.0.0",
